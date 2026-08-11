@@ -3,7 +3,6 @@
 package bbolt
 
 import (
-	"fmt"
 	"syscall"
 	"time"
 	"unsafe"
@@ -59,11 +58,11 @@ func mmap(db *DB, sz int) error {
 		return err
 	}
 
-	// Advise the kernel that the mmap is accessed randomly.
-	err = unix.Madvise(b, syscall.MADV_RANDOM)
-	if err != nil && err != syscall.ENOSYS {
-		// Ignore not implemented error in kernel because it still works.
-		return fmt.Errorf("madvise: %s", err)
+	// Advise the kernel that the database file is accessed randomly. On Linux
+	// this uses posix_fadvise(POSIX_FADV_RANDOM) rather than madvise(MADV_RANDOM);
+	// see fadviseRandom for why. On platforms without posix_fadvise it is a no-op.
+	if err = fadviseRandom(db); err != nil {
+		return err
 	}
 
 	// Save the original byte slice and convert to a byte array pointer.
