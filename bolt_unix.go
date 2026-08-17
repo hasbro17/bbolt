@@ -59,8 +59,14 @@ func mmap(db *DB, sz int) error {
 		return err
 	}
 
-	// Advise the kernel that the mmap is accessed randomly.
-	err = unix.Madvise(b, syscall.MADV_RANDOM)
+	// Advise the kernel how the mmap is accessed. Default is MADV_RANDOM
+	// (bbolt's historical behavior); SetMmapAdvice can switch this to
+	// MADV_NORMAL, in which case remap must re-apply the current choice.
+	advice := syscall.MADV_RANDOM
+	if db.mmapAdviceNormal {
+		advice = syscall.MADV_NORMAL
+	}
+	err = unix.Madvise(b, advice)
 	if err != nil && err != syscall.ENOSYS {
 		// Ignore not implemented error in kernel because it still works.
 		return fmt.Errorf("madvise: %s", err)

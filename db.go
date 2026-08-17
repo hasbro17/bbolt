@@ -154,6 +154,12 @@ type DB struct {
 	// Read only mode.
 	// When true, Update() and Begin(true) return ErrDatabaseReadOnly immediately.
 	readOnly bool
+
+	// mmapAdviceNormal, when true, makes mmap()/remap apply MADV_NORMAL instead
+	// of MADV_RANDOM. The zero value (false) preserves bbolt's default of
+	// MADV_RANDOM, so no initialization is needed in Open(). Toggled via
+	// SetMmapAdvice; effective on Linux only.
+	mmapAdviceNormal bool
 }
 
 // Path returns the path to currently open database file.
@@ -616,6 +622,26 @@ func (db *DB) mrelock(fileSizeFrom, fileSizeTo int) error {
 		return err
 	}
 	return nil
+}
+
+// SetMmapAdvice toggles the madvise hint applied to the live mapping and to any
+// future remap. random==true selects MADV_RANDOM (the default/steady state);
+// random==false selects MADV_NORMAL, intended to be set around an operation that
+// scans the mapping sequentially (e.g. a compaction pass) and restored to
+// MADV_RANDOM afterwards. The hint only has an effect on Linux; it is a no-op on
+// other platforms.
+//
+// It holds mmaplock for *reading*, not writing: madvise does not mutate the
+// mapping, so a read lock is sufficient to keep the remap path from unmapping
+// db.dataref underneath the call. Crucially, a write lock would deadlock against
+// a long-lived read transaction (e.g. etcd's persistent read tx), which holds
+// mmaplock.RLock() for its entire lifetime and would never let a writer in.
+// Only one goroutine (the compactor) is expected to call this at a time.
+func (db *DB) SetMmapAdvice(random bool) error {
+	db.mmaplock.RLock()
+	defer db.mmaplock.RUnlock()
+	db.mmapAdviceNormal = !random
+	return madvise(db, random)
 }
 
 // init creates a new database file and initializes its meta pages.
